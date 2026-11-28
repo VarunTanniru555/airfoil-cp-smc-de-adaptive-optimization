@@ -1,6 +1,6 @@
 # Airfoil Pressure Distribution ($C_p$) Optimization via Adaptive SMC-DE
 
-Selective Maximum Crossover Differential Evolution (SMC-DE) with co-located control-point moving-average ($n = 7$) modulation, per-candidate exponential $C_p$ momentum blending ($\beta = 0.90$), two-basin Phase-2 re-seeding, and adaptive cost-function switching for NACA 0012 inverse pressure distribution optimization across **Subsonic ($M = 0.55$)** and **Transonic ($M = 0.76$)** flight regimes.
+Selective Maximum Crossover Differential Evolution (SMC-DE) with co-located control-point moving-average ($n = 7$) modulation, per-candidate exponential $C_p$ momentum blending ($\beta = 0.90$), two-basin Phase-2 adaptive cost-function switching, **Subsonic ($M = 0.55$)** and **Transonic ($M = 0.76$)** flight regimes.
 
 ## Repository Structure
 
