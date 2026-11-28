@@ -21,19 +21,6 @@ Selective Maximum Crossover Differential Evolution (SMC-DE) with co-located cont
     └── std_naca0012_rans_pts.txt
 ```
 
-## Methodology & Case-Specific Trigger Logic
-
-* **Control-Point Moving-Average Smoothing ($n = 7$):** Evolves 901 control points mapped to smooth surface $C_p$ distributions using a 7-point neighborhood moving average.
-* **Exponential $C_p$ Momentum Blending:** Updates each candidate's pressure distribution every generation via $C_{p,\text{new}} = \beta\, C_{p,\text{old}} + (1 - \beta)\, C_{p,\text{latest}}$.
-* **Two-Phase Adaptive Cost Switching (Active after Generation 50):**
-  * **Phase 1 ($\text{Gen } 1\text{–}50+$):** Minimizes pure drag error $J = \vert{}C_D - C_{D,\text{target}}\vert{}$ subject to $\vert{}C_L - C_{L,\text{target}}\vert{} \le \epsilon_{CL}$.
-  * **Phase 2 (Post-Trigger):** Re-seeds a two-basin population (Phase-1 best + $C_L$-centered basin) and switches to $J = w_{CD}\,C_{D,\text{error}} + w_{CL}\,C_{L,\text{error}}$ for the remainder of the 1,000-generation run.
-  * **Trigger Rules (Anchored to Initial Best $C_{D,\text{error}}$):**
-    * **Subsonic $\alpha = 1.86^\circ$ ($M = 0.55$):** Strict $1\%$ check **only** (`5` continuous generations $< 1\%$ of initial best $C_{D,\text{error}}$).
-    * **Subsonic $\alpha = 5.86^\circ$ ($M = 0.55$):** Parallel Strict $1\%$ (`5` gens) **OR** Relaxed threshold (`20` gens $< 20\%$ of initial best $C_{D,\text{error}}$).
-    * **Transonic $\alpha = 1.86^\circ$ ($M = 0.76$):** Parallel Strict $1\%$ (`5` gens) **OR** Relaxed threshold (`20` gens $< 20\%$ of initial best $C_{D,\text{error}}$).
-    * **Transonic $\alpha = 4.86^\circ$ ($M = 0.76$):** Strict $1\%$ check **only** (`5` continuous generations $< 1\%$ of initial best $C_{D,\text{error}}$).
-
 ## Installation & Requirements
 
 ```bash
