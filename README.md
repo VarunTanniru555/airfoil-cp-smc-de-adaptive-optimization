@@ -30,8 +30,8 @@ Selective Maximum Crossover Differential Evolution (SMC-DE) with co-located cont
   * **Phase 2 (Post-Trigger):** Re-seeds a two-basin population (Phase-1 best + $C_L$-centered basin) and switches to $J = w_{CD}\,C_{D,\text{error}} + w_{CL}\,C_{L,\text{error}}$ for the remainder of the 1,000-generation run.
   * **Trigger Rules (Anchored to Initial Best $C_{D,\text{error}}$):**
     * **Subsonic $\alpha = 1.86^\circ$ ($M = 0.55$):** Strict $1\%$ check **only** (`5` continuous generations $< 1\%$ of initial best $C_{D,\text{error}}$).
-    * **Subsonic $\alpha = 5.86^\circ$ ($M = 0.55$):** Parallel Strict $1\%$ (`5` gens) **OR** Relaxed threshold (`10` gens $< 20\%$ of initial best $C_{D,\text{error}}$).
-    * **Transonic $\alpha = 1.86^\circ$ ($M = 0.76$):** Parallel Strict $1\%$ (`5` gens) **OR** Relaxed threshold (`10` gens $< 20\%$ of initial best $C_{D,\text{error}}$).
+    * **Subsonic $\alpha = 5.86^\circ$ ($M = 0.55$):** Parallel Strict $1\%$ (`5` gens) **OR** Relaxed threshold (`20` gens $< 20\%$ of initial best $C_{D,\text{error}}$).
+    * **Transonic $\alpha = 1.86^\circ$ ($M = 0.76$):** Parallel Strict $1\%$ (`5` gens) **OR** Relaxed threshold (`20` gens $< 20\%$ of initial best $C_{D,\text{error}}$).
     * **Transonic $\alpha = 4.86^\circ$ ($M = 0.76$):** Strict $1\%$ check **only** (`5` continuous generations $< 1\%$ of initial best $C_{D,\text{error}}$).
 
 ## Installation & Requirements
@@ -86,7 +86,7 @@ cd transonic
 | `--b1` | Control-point and $C_p$ perturbation bound fraction | `0.15` |
 | `--b2` | Lift coefficient ($C_L$) feasibility tolerance fraction | `0.05` (sub) / `0.15` (trans) |
 | `--relaxed-pct` | Relaxed threshold fraction of initial best $C_{D,\text{error}}$ (`0.0` disables Check 2) | Auto per $\alpha$ |
-| `--w-cd` / `--w-cl` | Phase 2 objective weights on $C_{D,\text{error}}$ and $C_{L,\text{error}}$ | `0.50` / `0.50` |
+| `--w-cd` / `--w-cl` | Phase 2 objective weights on $C_{D,\text{error}}$ and $C_{L,\text{error}}$ | `0.90` / `0.10` |
 | `--max-generations` | Total number of generations to execute | `1000` |
 
 ## Generated Outputs
