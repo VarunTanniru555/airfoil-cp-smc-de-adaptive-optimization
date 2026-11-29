@@ -93,8 +93,16 @@ Only `--alpha` is required on the command line (`1.86` or `5.86` for subsonic; `
 | `MAX_GENERATIONS` | `1000` | `1000` | Total fixed generations per run |
 
 ## Generated Outputs
-Each run creates a dedicated `*_results/` directory containing:
-- `*_cp_*.csv` — Original $C_p$, modulated control points, final blended $C_p$, and $\Delta C_p$ across all 901 surface points.
-- `*_convergence_*.xlsx` — Full generation-by-generation convergence history (`Generation_Convergence`), final metrics (`Final_Result`), and run hyperparameters (`Run_Config`).
+
+Upon completion, each execution automatically creates a dedicated `*_results/` directory inside the respective regime folder (`subsonic/` or `transonic/`). No additional post-processing scripts or manual steps are required; all numerical outputs and metadata are generated automatically in the following two files:
+
+- **`*_cp_*.csv` (Optimized Surface Pressure & Control-Point Distribution):**  
+  Tabulates point-by-point aerodynamic distributions across all 901 surface contour nodes (`Point_Index` 1–901), including the baseline RANS pressure coefficient (`Cp_Original`), initial and optimized control-point values (`Ctrl_Original`, `Ctrl_DE`), final exponentially blended pressure distribution (`Cp_DE_Blended`), and net perturbations (`Delta_Ctrl`, `Delta_Cp`).
+
+- **`*_convergence_*.xlsx` (Multi-Sheet Optimization & Configuration Workbook):**  
+  Consolidates the complete optimization history, final aerodynamic metrics, and exact run configuration into three structured worksheets:
+  1. `Generation_Convergence` — Generation-by-generation progression (Generations 1–1000) of active phase, objective cost (`Best_Cost`, `Avg_Cost`), drag and lift errors (`Best_CD_Error`, `Avg_CD_Error`, `Best_CL_Error`), integrated aerodynamic coefficients (`CD_integrated`, `CL_integrated`), adaptive trigger streak counters, and cumulative function evaluations (`Cumulative_FE`).
+  2. `Final_Result` — Summary record of final converged $C_L$, $C_D$, residual errors against experimental targets, phase-switch generation, trigger criterion satisfied, and total function evaluations.
+  3. `Run_Config` — Automatically recorded table of all algorithm hyperparameters, Mach number, angle of attack, blending factor ($\beta$), perturbation bounds ($b_1, b_2$), Phase-2 weights ($w_{CD}, w_{CL}$), adaptive threshold values, and experimental targets used during the execution.
 
 
