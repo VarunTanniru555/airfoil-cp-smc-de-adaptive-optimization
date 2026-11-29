@@ -73,25 +73,6 @@ cd transonic
   ```bash
   python smc_de_ctrl_transonic_adaptive_expavg_cl.py --alpha 4.86
   ```
-
-## Command-Line Argument & Configured Hyperparameters
-
-Only `--alpha` is required on the command line (`1.86` or `5.86` for subsonic; `1.86` or `4.86` for transonic). All algorithm hyperparameters are preconfigured in each script:
-
-| Parameter | Subsonic (`M = 0.55`) | Transonic (`M = 0.76`) | Description |
-| :--- | :---: | :---: | :--- |
-| `N_CANDIDATES` | `60` | `60` | Population size (Top `10%` receive Maximum Crossover) |
-| `STENCIL` | `7` | `7` | Neighborhood moving-average stencil width ($n = 7$) |
-| `TRANSFER_MODE` | `single` | `single` | Control-point to $C_p$ transfer mode |
-| `BETA` | `0.90` | `0.90` | Exponential $C_p$ blending factor ($C_{p,\text{new}} = \beta C_{p,\text{old}} + (1-\beta) C_{p,\text{latest}}$) |
-| `DELTA_FRAC` ($b_1$) | `0.05` | `0.15` | Control-point and $C_p$ perturbation bound fraction |
-| `EPSILON_FRAC` ($b_2$) | `0.05` | `0.15` | Lift coefficient ($C_L$) feasibility tolerance fraction |
-| `PHASE1_MIN_GENS` | `50` | `50` | Minimum Phase-1 generations before evaluating switch checks |
-| `CONSEC_REQ` (Check 1) | `5` gens (`< 1%` init) | `5` gens (`< 1%` init) | Strict $1\%$ threshold streak (active for all cases) |
-| `RELAXED_PCT` / `REQ` (Check 2) | `20%` / `20` gens (`5.86°` only) | `20%` / `10` gens (`1.86°` only) | Relaxed threshold streak (disabled for subsonic `1.86°` & transonic `4.86°`) |
-| `W_CD` / `W_CL` | `0.90` / `0.10` | `0.90` / `0.10` | Phase-2 objective weights ($J = w_{CD} C_{D,\text{error}} + w_{CL} C_{L,\text{error}}$) |
-| `MAX_GENERATIONS` | `1000` | `1000` | Total fixed generations per run |
-
 ## Generated Outputs
 
 Upon completion, each execution automatically creates a dedicated `*_results/` directory inside the respective regime folder (`subsonic/` or `transonic/`). No additional post-processing scripts or manual steps are required; all numerical outputs and metadata are generated automatically in the following two files:
