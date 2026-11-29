@@ -3,11 +3,11 @@
 # with Co-located Control-Point Moving-Average (n = 7) Cp Modulation,
 # Adaptive Cost Switching (after Gen 50, anchored to Initial Best CD_error:
 #   - alpha = 1.86: Strict 1% check ONLY (5 continuous gens < 1% init error)
-#   - alpha = 5.86: Parallel Strict 1% OR Relaxed check),
+#   - alpha = 5.86: Parallel Strict 1% OR 20% Relaxed check),
 # Two-Basin Phase-2 Population Re-Seeding (Phase-1 Best + CL-Centered Basin),
-# Full Fixed-Generation Execution (runs all --max-generations without early break),
+# Full Fixed-Generation Execution (1,000 generations without early break),
 # and Per-Candidate Exponential Cp Blending:
-#   cp_new = beta * cp_old + (1 - beta) * cp_latest   (every gen, every candidate)
+#   cp_new = 0.90 * cp_old + 0.10 * cp_latest   (every gen, every candidate)
 #
 # Subsonic Mach 0.55 | alpha = 5.86 & 1.86
 # =============================================================================
@@ -17,14 +17,11 @@ import os
 import time
 import numpy as np
 import pandas as pd
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 
 import cp_integration_patch as patch
 
 # =============================================================================
-# HYPERPARAMETERS (Selective Maximum Crossover DE -- Subsonic M = 0.55)
+# HARDCODED HYPERPARAMETERS (Selective Maximum Crossover DE -- Subsonic M = 0.55)
 # =============================================================================
 N_CANDIDATES       = 60
 N_CL_RETRIES       = 10
@@ -39,9 +36,10 @@ PCT_BEST           = 0.10   # Top 10% (6 candidates) receive Maximum Crossover
 SMC_MAX_ITER       = 3      # Coordinate/block sweeps per top candidate
 SMC_BLOCK_SIZE     = 30     # Block size along 901 contour (~30 blocks/sweep)
 
+TRANSFER_MODE      = "single"
 DELTA_FRAC         = 0.05   # b1 = 0.05 Cp & Control-Point perturbation bound
-EPSILON_FRAC       = 0.05   # b2 = 0.05 CL feasibility tolerance fraction (subsonic default)
-BETA_DEFAULT       = 0.90   # Default beta in cp_new = beta*cp_old + (1-beta)*cp_latest
+EPSILON_FRAC       = 0.05   # b2 = 0.05 CL feasibility tolerance fraction
+BETA               = 0.90   # beta in cp_new = beta*cp_old + (1-beta)*cp_latest
 STENCIL            = 7      # n = 7 neighborhood moving average
 LE_INDEX           = 451
 
@@ -53,8 +51,8 @@ RELAXED_CONSEC_REQ = 20     # Check 2 (Relaxed): 20 continuous gens below relaxe
 MAX_GENERATIONS    = 1000   # Total generations to run
 
 # Phase 2 cost weights: J = W_CD * CD_error + W_CL * CL_error
-W_CD_DEFAULT       = 0.90
-W_CL_DEFAULT       = 0.10
+W_CD               = 0.90
+W_CL               = 0.10
 
 AERO_DATA_PATH     = "aero_data.xlsx"
 
@@ -85,94 +83,15 @@ def parse_args():
         default=1.86,
         help="Angle of attack: 5.86 or 1.86 (default: 1.86)"
     )
-    parser.add_argument(
-        "--transfer",
-        type=str,
-        choices=["single", "dual"],
-        default="single",
-        help="Control-point transfer mode: 'single' or 'dual' (default: single)"
-    )
-    parser.add_argument(
-        "--beta",
-        type=float,
-        default=BETA_DEFAULT,
-        help=f"Cp blending factor beta in cp_new = beta*cp_old + (1-beta)*cp_latest (default: {BETA_DEFAULT})"
-    )
-    parser.add_argument(
-        "--b1",
-        type=float,
-        default=DELTA_FRAC,
-        help=f"Cp & Control-Point perturbation bound b1 (default: {DELTA_FRAC})"
-    )
-    parser.add_argument(
-        "--b2",
-        type=float,
-        default=EPSILON_FRAC,
-        help=f"CL feasibility tolerance fraction b2 (default: {EPSILON_FRAC})"
-    )
-    parser.add_argument(
-        "--stencil",
-        type=int,
-        choices=[3, 5, 7],
-        default=STENCIL,
-        help=f"Neighborhood stencil width (default: {STENCIL})"
-    )
-    parser.add_argument(
-        "--block-size",
-        type=int,
-        default=SMC_BLOCK_SIZE,
-        help=f"Control-point block size for Maximum Crossover sweep (default: {SMC_BLOCK_SIZE})"
-    )
-    parser.add_argument(
-        "--relaxed-pct",
-        type=float,
-        default=None,
-        help="Check 2 threshold fraction of initial best CD_error (default: 0.0 [disabled] for 1.86, 0.20 for 5.86)"
-    )
-    parser.add_argument(
-        "--relaxed-gens",
-        type=int,
-        default=RELAXED_CONSEC_REQ,
-        help=f"Continuous generations below Check 2 threshold to trigger switch (default: {RELAXED_CONSEC_REQ})"
-    )
-    parser.add_argument(
-        "--w-cd",
-        type=float,
-        default=W_CD_DEFAULT,
-        help=f"Phase 2 weight on CD_error (default: {W_CD_DEFAULT})"
-    )
-    parser.add_argument(
-        "--w-cl",
-        type=float,
-        default=W_CL_DEFAULT,
-        help=f"Phase 2 weight on CL_error (default: {W_CL_DEFAULT})"
-    )
-    parser.add_argument(
-        "--max-generations",
-        type=int,
-        default=MAX_GENERATIONS,
-        help=f"Total generations to run (default: {MAX_GENERATIONS})"
-    )
     args, _ = parser.parse_known_args()
-    if not (0.0 <= args.beta < 1.0):
-        raise ValueError(f"--beta must satisfy 0.0 <= beta < 1.0 (got {args.beta})")
-
-    if args.relaxed_pct is None:
-        effective_relaxed_pct = 0.0 if args.alpha == 1.86 else RELAXED_PCT
-    else:
-        effective_relaxed_pct = args.relaxed_pct
-
-    return (args.alpha, args.transfer, args.beta, args.b1, args.b2,
-            args.stencil, args.block_size, effective_relaxed_pct, args.relaxed_gens,
-            args.w_cd, args.w_cl, args.max_generations)
+    return args.alpha
 
 
 # =============================================================================
 # CONTROL-POINT MOVING-AVERAGE & EXPONENTIAL BLENDING OPERATORS
 # =============================================================================
-def neighborhood_average(arr_901, stencil=7):
+def neighborhood_average(arr_901, stencil=STENCIL):
     assert len(arr_901) == 901
-    assert stencil in (3, 5, 7), "Stencil must be 3, 5, or 7"
     k = stencil // 2
     out = np.array(arr_901, dtype=float, copy=True)
 
@@ -187,16 +106,16 @@ def neighborhood_average(arr_901, stencil=7):
     return out
 
 
-def cp_to_control_points(cp_901, stencil=7):
+def cp_to_control_points(cp_901, stencil=STENCIL):
     return neighborhood_average(cp_901, stencil=stencil)
 
 
-def control_points_to_cp(ctrl_901, cp_lb, cp_ub, stencil=7):
+def control_points_to_cp(ctrl_901, cp_lb, cp_ub, stencil=STENCIL):
     cp_recon = neighborhood_average(ctrl_901, stencil=stencil)
     return np.clip(cp_recon, cp_lb, cp_ub)
 
 
-def control_points_to_cp_blended(ctrl_901, cp_old, cp_lb, cp_ub, stencil=7, beta=0.5):
+def control_points_to_cp_blended(ctrl_901, cp_old, cp_lb, cp_ub, stencil=STENCIL, beta=BETA):
     cp_latest = neighborhood_average(ctrl_901, stencil=stencil)
     cp_new    = beta * cp_old + (1.0 - beta) * cp_latest
     return np.clip(cp_new, cp_lb, cp_ub)
@@ -223,7 +142,7 @@ def load_subsonic_cp(alpha_case):
     return cp_original, cl_target, cd_target, cd_wt, sf_drag
 
 
-def compute_bounds(ref_array, b1):
+def compute_bounds(ref_array, b1=DELTA_FRAC):
     delta = b1 * np.abs(ref_array)
     return ref_array - delta, ref_array + delta
 
@@ -244,7 +163,7 @@ def call_patch(cp_array_901, alpha, airfoil_normals):
 # =============================================================================
 # COST FUNCTION & SELECTIVE MAXIMUM CROSSOVER (SMC) OPERATORS
 # =============================================================================
-def compute_cost(cd_err, cl_err, phase, w_cd=0.5, w_cl=0.5):
+def compute_cost(cd_err, cl_err, phase, w_cd=W_CD, w_cl=W_CL):
     if phase == 1:
         return cd_err
     return w_cd * cd_err + w_cl * cl_err
@@ -274,22 +193,21 @@ def uniform_crossover(mutant, parent):
 
 def evaluate_control_candidate_blended(ctrl_trial, cp_old_i, alpha, cl_target, cd_target,
                                        epsilon_cl, airfoil_normals, cp_lb, cp_ub,
-                                       stencil, phase, beta, w_cd=0.5, w_cl=0.5):
+                                       phase):
     cp_new = control_points_to_cp_blended(
-        np.array(ctrl_trial), cp_old_i, cp_lb, cp_ub, stencil=stencil, beta=beta
+        np.array(ctrl_trial), cp_old_i, cp_lb, cp_ub, stencil=STENCIL, beta=BETA
     )
     cl_int, cd_int = call_patch(cp_new, alpha, airfoil_normals)
     cl_err   = abs(cl_int - cl_target)
     cd_err   = abs(cd_int - cd_target)
     cl_ok    = (cl_err <= epsilon_cl)
-    cost     = compute_cost(cd_err, cl_err, phase, w_cd=w_cd, w_cl=w_cl)
+    cost     = compute_cost(cd_err, cl_err, phase, w_cd=W_CD, w_cl=W_CL)
     return cost, cd_err, cl_err, cl_ok, cl_int, cd_int, cp_new
 
 
 def maximum_crossover_control_blended(mutant, parent, cp_old_i, alpha, cl_target, cd_target,
                                       epsilon_cl, airfoil_normals, cp_lb, cp_ub,
-                                      stencil, phase, max_iter, block_size, beta,
-                                      w_cd=0.5, w_cl=0.5):
+                                      phase):
     dim = len(parent)
     fe_used = 0
     trial = None
@@ -303,8 +221,7 @@ def maximum_crossover_control_blended(mutant, parent, cp_old_i, alpha, cl_target
         cand = uniform_crossover(mutant, parent)
         cost, cd_e, cl_e, cl_ok, _, _, cp_cand = evaluate_control_candidate_blended(
             cand, cp_old_i, alpha, cl_target, cd_target,
-            epsilon_cl, airfoil_normals, cp_lb, cp_ub, stencil, phase, beta,
-            w_cd=w_cd, w_cl=w_cl
+            epsilon_cl, airfoil_normals, cp_lb, cp_ub, phase
         )
         fe_used += 1
         if cl_ok:
@@ -320,10 +237,10 @@ def maximum_crossover_control_blended(mutant, parent, cp_old_i, alpha, cl_target
         return parent[:], cp_old_i.copy(), np.inf, np.inf, np.inf, False, fe_used
 
     modified = trial[:]
-    blocks = [(start, min(start + block_size, dim))
-              for start in range(0, dim, block_size)]
+    blocks = [(start, min(start + SMC_BLOCK_SIZE, dim))
+              for start in range(0, dim, SMC_BLOCK_SIZE)]
 
-    for _ in range(max_iter):
+    for _ in range(SMC_MAX_ITER):
         change_flag = False
         for b_start, b_end in blocks:
             for j in range(b_start, b_end):
@@ -334,8 +251,7 @@ def maximum_crossover_control_blended(mutant, parent, cp_old_i, alpha, cl_target
 
             cost, cd_e, cl_e, cl_ok, _, _, cp_mod = evaluate_control_candidate_blended(
                 modified, cp_old_i, alpha, cl_target, cd_target,
-                epsilon_cl, airfoil_normals, cp_lb, cp_ub, stencil, phase, beta,
-                w_cd=w_cd, w_cl=w_cl
+                epsilon_cl, airfoil_normals, cp_lb, cp_ub, phase
             )
             fe_used += 1
 
@@ -356,9 +272,9 @@ def maximum_crossover_control_blended(mutant, parent, cp_old_i, alpha, cl_target
 
 
 def build_cl_directed_population(ctrl_original, ctrl_lb, ctrl_ub, cp_lb, cp_ub,
-                                 alpha_case, cl_target, b1, airfoil_normals, stencil,
+                                 alpha_case, cl_target, airfoil_normals,
                                  n_pop=N_CANDIDATES):
-    magnitudes = [b1 * frac for frac in (0.0, 0.15, 0.35, 0.55, 0.70, 0.85, 1.00)]
+    magnitudes = [DELTA_FRAC * frac for frac in (0.0, 0.15, 0.35, 0.55, 0.70, 0.85, 1.00)]
     sign_combos = [(+1, -1), (-1, +1), (+1, +1), (-1, -1)]
     abs_ctrl = np.abs(ctrl_original)
 
@@ -371,14 +287,14 @@ def build_cl_directed_population(ctrl_original, ctrl_lb, ctrl_ub, cp_lb, cp_ub,
             cand[:451] += s_low * mag * abs_ctrl[:451]
             cand[451:] += s_up  * mag * abs_ctrl[451:]
             cand = np.clip(cand, ctrl_lb, ctrl_ub)
-            cp_cand = control_points_to_cp(cand, cp_lb, cp_ub, stencil=stencil)
+            cp_cand = control_points_to_cp(cand, cp_lb, cp_ub, stencil=STENCIL)
             cl_c, _ = call_patch(cp_cand, alpha_case, airfoil_normals)
             err = abs(cl_c - cl_target)
             if err < best_cl_err:
                 best_cl_err = err
                 best_base = cand.copy()
 
-    local_span = min(0.02, 0.4 * b1) * abs_ctrl
+    local_span = min(0.02, 0.4 * DELTA_FRAC) * abs_ctrl
     population = [best_base.tolist()]
     for _ in range(n_pop - 1):
         jitter = np.random.uniform(-local_span, local_span)
@@ -391,7 +307,7 @@ def build_cl_directed_population(ctrl_original, ctrl_lb, ctrl_ub, cp_lb, cp_ub,
 def rediversify_two_basin_for_phase2(best_ctrl_solution, best_cp_solution,
                                      ctrl_original, ctrl_lb, ctrl_ub, cp_lb, cp_ub,
                                      alpha_case, cl_target, cd_target, epsilon_cl,
-                                     airfoil_normals, stencil, b1, w_cd, w_cl):
+                                     airfoil_normals):
     n_half = N_CANDIDATES // 2
     base_ctrl = np.array(best_ctrl_solution, dtype=float)
     base_cp   = best_cp_solution.copy()
@@ -410,17 +326,17 @@ def rediversify_two_basin_for_phase2(best_ctrl_solution, best_cp_solution,
     population[0] = base_ctrl.tolist()
     pop_cp_old[0] = base_cp.copy()
     if cl_e0 <= epsilon_cl:
-        costs[0]   = compute_cost(cd_e0, cl_e0, phase=2, w_cd=w_cd, w_cl=w_cl)
+        costs[0]   = compute_cost(cd_e0, cl_e0, phase=2)
         cd_errs[0] = cd_e0
         cl_errs[0] = cl_e0
 
     cl_basin_pop = build_cl_directed_population(
         ctrl_original, ctrl_lb, ctrl_ub, cp_lb, cp_ub,
-        alpha_case, cl_target, b1, airfoil_normals, stencil, n_pop=N_CANDIDATES - n_half
+        alpha_case, cl_target, airfoil_normals, n_pop=N_CANDIDATES - n_half
     )
     for k_idx, ctrl_k in enumerate(cl_basin_pop):
         slot = n_half + k_idx
-        cp_k = control_points_to_cp(np.array(ctrl_k), cp_lb, cp_ub, stencil=stencil)
+        cp_k = control_points_to_cp(np.array(ctrl_k), cp_lb, cp_ub, stencil=STENCIL)
         cl_k, cd_k = call_patch(cp_k, alpha_case, airfoil_normals)
         fe_count += 1
         cd_ek = abs(cd_k - cd_target)
@@ -428,7 +344,7 @@ def rediversify_two_basin_for_phase2(best_ctrl_solution, best_cp_solution,
         population[slot] = ctrl_k
         pop_cp_old[slot] = cp_k
         if cl_ek <= epsilon_cl:
-            costs[slot]   = compute_cost(cd_ek, cl_ek, phase=2, w_cd=w_cd, w_cl=w_cl)
+            costs[slot]   = compute_cost(cd_ek, cl_ek, phase=2)
             cd_errs[slot] = cd_ek
             cl_errs[slot] = cl_ek
 
@@ -447,7 +363,7 @@ def rediversify_two_basin_for_phase2(best_ctrl_solution, best_cp_solution,
         if cl_em <= epsilon_cl:
             population[idx_i] = ctrl_mix.tolist()
             pop_cp_old[idx_i] = cp_mix
-            costs[idx_i]      = compute_cost(cd_em, cl_em, phase=2, w_cd=w_cd, w_cl=w_cl)
+            costs[idx_i]      = compute_cost(cd_em, cl_em, phase=2)
             cd_errs[idx_i]    = cd_em
             cl_errs[idx_i]    = cl_em
         else:
@@ -461,19 +377,19 @@ def rediversify_two_basin_for_phase2(best_ctrl_solution, best_cp_solution,
 
 
 # =============================================================================
-# MAIN SUBSONIC SMC-DE ADAPTIVE LOOP (FULL N GENERATIONS)
+# MAIN SUBSONIC SMC-DE ADAPTIVE LOOP (FULL 1000 GENERATIONS)
 # =============================================================================
-def run_subsonic_smc_de_adaptive(alpha_case, transfer_mode, beta, b1, b2,
-                                 stencil, block_size, relaxed_pct, relaxed_gens,
-                                 w_cd, w_cl, total_generations):
-    n_best = max(1, int(round(N_CANDIDATES * PCT_BEST)))
-    use_relaxed_check = (relaxed_pct is not None) and (relaxed_pct > 0.0)
+def run_subsonic_smc_de_adaptive(alpha_case):
+    n_best            = max(1, int(round(N_CANDIDATES * PCT_BEST)))
+    use_relaxed_check = (alpha_case == 5.86)
+    effective_rel_pct = RELAXED_PCT if use_relaxed_check else 0.0
+
     cp_original, cl_target, cd_target, cd_wt, sf_drag = load_subsonic_cp(alpha_case)
 
-    ctrl_original    = cp_to_control_points(cp_original, stencil=stencil)
-    ctrl_lb, ctrl_ub = compute_bounds(ctrl_original, b1)
-    cp_lb, cp_ub     = compute_bounds(cp_original, b1)
-    epsilon_cl       = b2 * abs(cl_target)
+    ctrl_original    = cp_to_control_points(cp_original, stencil=STENCIL)
+    ctrl_lb, ctrl_ub = compute_bounds(ctrl_original, DELTA_FRAC)
+    cp_lb, cp_ub     = compute_bounds(cp_original, DELTA_FRAC)
+    epsilon_cl       = EPSILON_FRAC * abs(cl_target)
 
     airfoil_normals = initialize_normals()
 
@@ -481,19 +397,19 @@ def run_subsonic_smc_de_adaptive(alpha_case, transfer_mode, beta, b1, b2,
     baseline_cd_error = abs(cd_base - cd_target)
 
     print(f"\nSubsonic SMC-DE (Mach 0.55) -- Beta Cp Blending + Adaptive Cost")
-    print(f"  alpha            = {alpha_case} deg | transfer = {transfer_mode.upper()}-AVG | stencil = {stencil}")
-    print(f"  Cp Update Rule   : cp_new = {beta}*cp_old + {1.0 - beta:.2f}*cp_latest  (every gen, every candidate)")
+    print(f"  alpha            = {alpha_case} deg | transfer = {TRANSFER_MODE.upper()}-AVG | stencil = {STENCIL}")
+    print(f"  Cp Update Rule   : cp_new = {BETA}*cp_old + {1.0 - BETA:.2f}*cp_latest  (every gen, every candidate)")
     print(f"  Phase 1 (Gen 1..{PHASE1_MIN_GENS}+) : J = CD_error (switch check active once gen >= {PHASE1_MIN_GENS})")
     print(f"  Check 1 (Strict) : CD_error < max(1% of Init Best CD_err, 1e-5) for {CONSEC_REQ} continuous gens")
     if use_relaxed_check:
-        print(f"  Check 2 (Relaxed): CD_error < max({relaxed_pct*100:.0f}% of Init Best CD_err, 5e-5) for {relaxed_gens} continuous gens")
-        print(f"  Trigger Rule     : Switch to Phase 2 (J = {w_cd}*CD_err + {w_cl}*CL_err) + two-basin re-seed once gen >= {PHASE1_MIN_GENS} & EITHER triggers")
+        print(f"  Check 2 (Relaxed): CD_error < max({effective_rel_pct*100:.0f}% of Init Best CD_err, 5e-5) for {RELAXED_CONSEC_REQ} continuous gens")
+        print(f"  Trigger Rule     : Switch to Phase 2 (J = {W_CD}*CD_err + {W_CL}*CL_err) + two-basin re-seed once gen >= {PHASE1_MIN_GENS} & EITHER triggers")
     else:
         print(f"  Check 2 (Relaxed): DISABLED (1% Strict Check ONLY)")
-        print(f"  Trigger Rule     : Switch to Phase 2 (J = {w_cd}*CD_err + {w_cl}*CL_err) + two-basin re-seed once gen >= {PHASE1_MIN_GENS} & Check 1 triggers")
-    print(f"  Total Generations: {total_generations} (full fixed run, no early stop)")
-    print(f"  N_CANDIDATES     = {N_CANDIDATES}  (Top {n_best} [{PCT_BEST*100:.0f}%] -> Maximum Crossover, block={block_size})")
-    print(f"  b1 (Cp bound)    = {b1} | b2 (CL tol) = {b2}")
+        print(f"  Trigger Rule     : Switch to Phase 2 (J = {W_CD}*CD_err + {W_CL}*CL_err) + two-basin re-seed once gen >= {PHASE1_MIN_GENS} & Check 1 triggers")
+    print(f"  Total Generations: {MAX_GENERATIONS} (full fixed run, no early stop)")
+    print(f"  N_CANDIDATES     = {N_CANDIDATES}  (Top {n_best} [{PCT_BEST*100:.0f}%] -> Maximum Crossover, block={SMC_BLOCK_SIZE})")
+    print(f"  b1 (Cp bound)    = {DELTA_FRAC} | b2 (CL tol) = {EPSILON_FRAC}")
     print("=" * 102)
     print(f"Loaded {AERO_DATA_PATH} (Mach=0.55): CL_target={cl_target:.6f} | "
           f"CD_WT={cd_wt:.6f} - SF={sf_drag:.7f} -> CD_target={cd_target:.7f}")
@@ -506,11 +422,11 @@ def run_subsonic_smc_de_adaptive(alpha_case, transfer_mode, beta, b1, b2,
     print("Building CL-directed Control-Point initialization...")
     population = build_cl_directed_population(
         ctrl_original, ctrl_lb, ctrl_ub, cp_lb, cp_ub,
-        alpha_case, cl_target, b1, airfoil_normals, stencil
+        alpha_case, cl_target, airfoil_normals
     )
 
     pop_cp_old = [
-        control_points_to_cp(np.array(population[i]), cp_lb, cp_ub, stencil=stencil)
+        control_points_to_cp(np.array(population[i]), cp_lb, cp_ub, stencil=STENCIL)
         for i in range(N_CANDIDATES)
     ]
 
@@ -526,7 +442,7 @@ def run_subsonic_smc_de_adaptive(alpha_case, transfer_mode, beta, b1, b2,
         cd_e  = abs(cd_int - cd_target)
         cl_ok = (cl_e <= epsilon_cl)
         if cl_ok:
-            costs[i]   = compute_cost(cd_e, cl_e, phase, w_cd=w_cd, w_cl=w_cl)
+            costs[i]   = compute_cost(cd_e, cl_e, phase)
             cd_errs[i] = cd_e
             cl_errs[i] = cl_e
 
@@ -538,16 +454,16 @@ def run_subsonic_smc_de_adaptive(alpha_case, transfer_mode, beta, b1, b2,
         best_cp_solution     = pop_cp_old[best_idx].copy()
         init_best_cd_error   = cd_errs[best_idx]
         cd_threshold         = max(0.01 * init_best_cd_error, 1e-5)
-        cd_relaxed_threshold = max(relaxed_pct * init_best_cd_error, 5e-5) if use_relaxed_check else None
+        cd_relaxed_threshold = max(effective_rel_pct * init_best_cd_error, 5e-5) if use_relaxed_check else None
         if use_relaxed_check:
             print(f"  [Thresholds Set] Initial Best CD_error = {init_best_cd_error:.6f} (valid={len(valid_init)}/{N_CANDIDATES}) -> "
                   f"Check 1 (1%) = {cd_threshold:.8f} ({CONSEC_REQ} gens) | "
-                  f"Check 2 ({relaxed_pct*100:.0f}%) = {cd_relaxed_threshold:.8f} ({relaxed_gens} gens)")
+                  f"Check 2 ({effective_rel_pct*100:.0f}%) = {cd_relaxed_threshold:.8f} ({RELAXED_CONSEC_REQ} gens)")
         else:
             print(f"  [Thresholds Set] Initial Best CD_error = {init_best_cd_error:.6f} (valid={len(valid_init)}/{N_CANDIDATES}) -> "
                   f"Check 1 (1% ONLY) = {cd_threshold:.8f} ({CONSEC_REQ} gens)")
     else:
-        print(f"WARNING: no CL-valid candidate in initial population (b1={b1} may be tight for CL shift).")
+        print(f"WARNING: no CL-valid candidate in initial population (b1={DELTA_FRAC} may be tight for CL shift).")
         best_cost            = np.inf
         best_ctrl_solution   = population[0][:]
         best_cp_solution     = pop_cp_old[0].copy()
@@ -566,7 +482,7 @@ def run_subsonic_smc_de_adaptive(alpha_case, transfer_mode, beta, b1, b2,
     total_fe    = N_CANDIDATES
     t_start     = time.time()
 
-    for gen in range(1, total_generations + 1):
+    for gen in range(1, MAX_GENERATIONS + 1):
         order   = np.argsort(np.array(costs))
         smc_set = set(order[:n_best].tolist())
         gen_fe  = 0
@@ -578,9 +494,7 @@ def run_subsonic_smc_de_adaptive(alpha_case, transfer_mode, beta, b1, b2,
             if i in smc_set:
                 trial, cp_new, c_val, cd_e, cl_e, cl_satisfied, fe_used = maximum_crossover_control_blended(
                     mutant, population[i], cp_old_i, alpha_case, cl_target, cd_target,
-                    epsilon_cl, airfoil_normals, cp_lb, cp_ub,
-                    stencil, phase, SMC_MAX_ITER, block_size, beta,
-                    w_cd=w_cd, w_cl=w_cl
+                    epsilon_cl, airfoil_normals, cp_lb, cp_ub, phase
                 )
                 gen_fe += fe_used
             else:
@@ -594,8 +508,7 @@ def run_subsonic_smc_de_adaptive(alpha_case, transfer_mode, beta, b1, b2,
                     cand = uniform_crossover(mutant, population[i])
                     cc, ccd, ccl, cl_ok, _, _, cp_cand = evaluate_control_candidate_blended(
                         cand, cp_old_i, alpha_case, cl_target, cd_target,
-                        epsilon_cl, airfoil_normals, cp_lb, cp_ub, stencil, phase, beta,
-                        w_cd=w_cd, w_cl=w_cl
+                        epsilon_cl, airfoil_normals, cp_lb, cp_ub, phase
                     )
                     gen_fe += 1
                     if cl_ok:
@@ -618,30 +531,6 @@ def run_subsonic_smc_de_adaptive(alpha_case, transfer_mode, beta, b1, b2,
                     best_ctrl_solution = trial[:]
                     best_cp_solution   = cp_new.copy()
 
-        if transfer_mode == "dual":
-            for i in range(N_CANDIDATES):
-                ctrl_recalc = np.clip(
-                    cp_to_control_points(pop_cp_old[i], stencil=stencil), ctrl_lb, ctrl_ub
-                )
-                population[i] = ctrl_recalc.tolist()
-                cc, ccd, ccl, cl_ok, _, _, cp_dual = evaluate_control_candidate_blended(
-                    population[i], pop_cp_old[i], alpha_case, cl_target, cd_target,
-                    epsilon_cl, airfoil_normals, cp_lb, cp_ub, stencil, phase, beta,
-                    w_cd=w_cd, w_cl=w_cl
-                )
-                pop_cp_old[i] = cp_dual.copy()
-                costs[i]      = cc  if cl_ok else np.inf
-                cd_errs[i]    = ccd if cl_ok else np.inf
-                cl_errs[i]    = ccl if cl_ok else np.inf
-                gen_fe += 1
-
-            valid_dual = [i for i in range(N_CANDIDATES) if np.isfinite(costs[i])]
-            if valid_dual:
-                b_dual             = min(valid_dual, key=lambda idx: costs[idx])
-                best_cost          = costs[b_dual]
-                best_ctrl_solution = population[b_dual][:]
-                best_cp_solution   = pop_cp_old[b_dual].copy()
-
         total_fe += gen_fe
         cl_valid_gen = [i for i in range(N_CANDIDATES) if np.isfinite(costs[i])]
         avg_cost_gen = float(np.mean([costs[i] for i in cl_valid_gen])) if cl_valid_gen else None
@@ -651,7 +540,7 @@ def run_subsonic_smc_de_adaptive(alpha_case, transfer_mode, beta, b1, b2,
             cl_best, cd_best = call_patch(best_cp_solution, alpha_case, airfoil_normals)
             best_cd_err_curr = abs(cd_best - cd_target)
             best_cl_err_curr = abs(cl_best - cl_target)
-            best_cost_curr   = compute_cost(best_cd_err_curr, best_cl_err_curr, phase, w_cd=w_cd, w_cl=w_cl)
+            best_cost_curr   = compute_cost(best_cd_err_curr, best_cl_err_curr, phase)
         else:
             cl_best, cd_best = None, None
             best_cd_err_curr = np.inf
@@ -661,7 +550,7 @@ def run_subsonic_smc_de_adaptive(alpha_case, transfer_mode, beta, b1, b2,
         if cd_threshold is None and np.isfinite(best_cd_err_curr):
             init_best_cd_error   = best_cd_err_curr
             cd_threshold         = max(0.01 * init_best_cd_error, 1e-5)
-            cd_relaxed_threshold = max(relaxed_pct * init_best_cd_error, 5e-5) if use_relaxed_check else None
+            cd_relaxed_threshold = max(effective_rel_pct * init_best_cd_error, 5e-5) if use_relaxed_check else None
 
         below_strict  = (cd_threshold is not None) and np.isfinite(best_cd_err_curr) and (best_cd_err_curr < cd_threshold)
         below_relaxed = (
@@ -684,25 +573,25 @@ def run_subsonic_smc_de_adaptive(alpha_case, transfer_mode, beta, b1, b2,
         cl_str   = f"{best_cl_err_curr:.6f} (CL={cl_best:.4f})" if cl_best is not None else "N/A"
         if not switched_to_phase2:
             streak_s = (
-                f"chk1={consec_below_strict}/{CONSEC_REQ}|chk2={consec_below_relaxed}/{relaxed_gens}"
+                f"chk1={consec_below_strict}/{CONSEC_REQ}|chk2={consec_below_relaxed}/{RELAXED_CONSEC_REQ}"
                 if use_relaxed_check else
                 f"chk1={consec_below_strict}/{CONSEC_REQ}"
             )
         else:
             streak_s = (
-                f"P2_gen={phase2_gens_elapsed}|chk1={consec_below_strict}|chk2={consec_below_relaxed}/{relaxed_gens}"
+                f"P2_gen={phase2_gens_elapsed}|chk1={consec_below_strict}|chk2={consec_below_relaxed}/{RELAXED_CONSEC_REQ}"
                 if use_relaxed_check else
                 f"P2_gen={phase2_gens_elapsed}|chk1={consec_below_strict}/{CONSEC_REQ}"
             )
 
-        print(f"  Gen {gen:4d}/{total_generations} [P{phase}|beta={beta:.2f}] | valid={len(cl_valid_gen):2d}/{N_CANDIDATES} | "
+        print(f"  Gen {gen:4d}/{MAX_GENERATIONS} [P{phase}|beta={BETA:.2f}] | valid={len(cl_valid_gen):2d}/{N_CANDIDATES} | "
               f"Cost={best_str} | CD_err={cd_str} | CL_err={cl_str} | "
               f"{streak_s} | FEs={total_fe} | elapsed={elapsed:.1f}s")
 
         gen_records.append({
             "Generation":         gen,
             "Phase":              phase,
-            "Beta":               beta,
+            "Beta":               BETA,
             "Valid_Count":        len(cl_valid_gen),
             "Best_Cost":          best_cost_curr if np.isfinite(best_cost_curr) else None,
             "Avg_Cost":           avg_cost_gen,
@@ -725,7 +614,7 @@ def run_subsonic_smc_de_adaptive(alpha_case, transfer_mode, beta, b1, b2,
         })
 
         check1_triggered = (consec_below_strict >= CONSEC_REQ)
-        check2_triggered = use_relaxed_check and (consec_below_relaxed >= relaxed_gens)
+        check2_triggered = use_relaxed_check and (consec_below_relaxed >= RELAXED_CONSEC_REQ)
 
         if (not switched_to_phase2) and (gen >= PHASE1_MIN_GENS) and (check1_triggered or check2_triggered):
             switched_to_phase2 = True
@@ -734,18 +623,18 @@ def run_subsonic_smc_de_adaptive(alpha_case, transfer_mode, beta, b1, b2,
             switch_reason      = (
                 f"Check 1 Strict (<{cd_threshold:.6f} [1% init] for {CONSEC_REQ} gens)"
                 if check1_triggered else
-                f"Check 2 Relaxed (<{cd_relaxed_threshold:.6f} [{relaxed_pct*100:.0f}% init] for {relaxed_gens} gens)"
+                f"Check 2 Relaxed (<{cd_relaxed_threshold:.6f} [{effective_rel_pct*100:.0f}% init] for {RELAXED_CONSEC_REQ} gens)"
             )
             print("\n" + "=" * 102)
             print(f"  >>> TRIGGER ACTIVATED AT GENERATION {gen} [{switch_reason}] <<<")
-            print(f"  >>> Two-basin Phase-2 re-seed & switch ALL {N_CANDIDATES} candidates to J = {w_cd}*CD_err + {w_cl}*CL_err <<<")
+            print(f"  >>> Two-basin Phase-2 re-seed & switch ALL {N_CANDIDATES} candidates to J = {W_CD}*CD_err + {W_CL}*CL_err <<<")
 
             (population, pop_cp_old, costs,
              cd_errs, cl_errs, switch_fe) = rediversify_two_basin_for_phase2(
                 best_ctrl_solution, best_cp_solution,
                 ctrl_original, ctrl_lb, ctrl_ub, cp_lb, cp_ub,
                 alpha_case, cl_target, cd_target, epsilon_cl,
-                airfoil_normals, stencil, b1, w_cd, w_cl
+                airfoil_normals
             )
             total_fe += switch_fe
 
@@ -759,34 +648,34 @@ def run_subsonic_smc_de_adaptive(alpha_case, transfer_mode, beta, b1, b2,
                       f"(CD_err={cd_errs[b_new]:.6f}, CL_err={cl_errs[b_new]:.6f}) <<<")
             print("=" * 102 + "\n")
 
-    print(f"\nOptimization complete after all {total_generations} generations. Total FEs: {total_fe} | Total time: {time.time() - t_start:.1f}s")
+    print(f"\nOptimization complete after all {MAX_GENERATIONS} generations. Total FEs: {total_fe} | Total time: {time.time() - t_start:.1f}s")
 
     cl_final, cd_final = call_patch(best_cp_solution, alpha_case, airfoil_normals)
     cd_err_final       = abs(cd_final - cd_target)
     cl_err_final       = abs(cl_final - cl_target)
-    final_cost         = compute_cost(cd_err_final, cl_err_final, phase, w_cd=w_cd, w_cl=w_cl)
+    final_cost         = compute_cost(cd_err_final, cl_err_final, phase)
 
-    print(f"\nFinal Summary (Subsonic SMC-DE Adaptive Cost, alpha={alpha_case}, beta={beta}, {transfer_mode}-avg):")
+    print(f"\nFinal Summary (Subsonic SMC-DE Adaptive Cost, alpha={alpha_case}, beta={BETA}, {TRANSFER_MODE}-avg):")
     print(f"  Switch Gen  : {switch_gen} [{switch_reason}] (Phase 2 gens run: {phase2_gens_elapsed})")
     print(f"  Init CD_err : {init_best_cd_error if init_best_cd_error is not None else float('nan'):.6f} | "
           f"Check 1 (1%): {cd_threshold if cd_threshold is not None else float('nan'):.8f}" +
-          (f" | Check 2 ({relaxed_pct*100:.0f}%): {cd_relaxed_threshold:.8f}" if use_relaxed_check and cd_relaxed_threshold is not None else " | Check 2: DISABLED"))
+          (f" | Check 2 ({effective_rel_pct*100:.0f}%): {cd_relaxed_threshold:.8f}" if use_relaxed_check and cd_relaxed_threshold is not None else " | Check 2: DISABLED"))
     print(f"  Blended Cp  : CD={cd_final:.6f}  CD_error={cd_err_final:.6f}  CL={cl_final:.6f}  CL_error={cl_err_final:.6f}")
     print(f"  Targets     : CD={cd_target:.7f}  CL={cl_target:.6f}")
 
     summary_result = {
-        "Method":               f"Subsonic SMC-DE Adaptive Cost {transfer_mode.capitalize()}-Avg (beta={beta}, b1={b1}, b2={b2}, n={stencil})",
+        "Method":               f"Subsonic SMC-DE Adaptive Cost {TRANSFER_MODE.capitalize()}-Avg (beta={BETA}, b1={DELTA_FRAC}, b2={EPSILON_FRAC}, n={STENCIL})",
         "Alpha":                alpha_case,
-        "Transfer_Mode":        transfer_mode,
-        "Beta":                 beta,
-        "b1_Delta_Frac":        b1,
-        "b2_Epsilon_Frac":      b2,
-        "W_CD":                 w_cd,
-        "W_CL":                 w_cl,
+        "Transfer_Mode":        TRANSFER_MODE,
+        "Beta":                 BETA,
+        "b1_Delta_Frac":        DELTA_FRAC,
+        "b2_Epsilon_Frac":      EPSILON_FRAC,
+        "W_CD":                 W_CD,
+        "W_CL":                 W_CL,
         "PCT_Best":             PCT_BEST,
-        "SMC_Block_Size":       block_size,
-        "Stencil":              stencil,
-        "Total_Gens_Run":       total_generations,
+        "SMC_Block_Size":       SMC_BLOCK_SIZE,
+        "Stencil":              STENCIL,
+        "Total_Gens_Run":       MAX_GENERATIONS,
         "Switch_Generation":    switch_gen,
         "Switch_Reason":        switch_reason,
         "Phase2_Gens_Run":      phase2_gens_elapsed,
@@ -806,23 +695,21 @@ def run_subsonic_smc_de_adaptive(alpha_case, transfer_mode, beta, b1, b2,
 
     return (best_ctrl_solution, best_cp_solution, ctrl_original, cp_original,
             cl_target, cd_target, gen_records, summary_result,
-            alpha_case, transfer_mode, beta, b1, b2, stencil, block_size,
-            relaxed_pct, relaxed_gens, w_cd, w_cl, total_generations, switch_gen, switch_reason,
+            alpha_case, effective_rel_pct, switch_gen, switch_reason,
             cd_threshold, cd_relaxed_threshold)
 
 
 def save_results(best_ctrl_solution, best_cp_solution, ctrl_original, cp_original,
                  cl_target, cd_target, gen_records, summary_result,
-                 alpha_case, transfer_mode, beta, b1, b2, stencil, block_size,
-                 relaxed_pct, relaxed_gens, w_cd, w_cl, n_generations, switch_gen, switch_reason,
+                 alpha_case, effective_rel_pct, switch_gen, switch_reason,
                  cd_threshold, cd_relaxed_threshold):
     alpha_str = str(alpha_case).replace(".", "p")
-    beta_str  = str(beta).replace(".", "p")
-    b1_str    = str(b1).replace(".", "p")
-    b2_str    = str(b2).replace(".", "p")
+    beta_str  = str(BETA).replace(".", "p")
+    b1_str    = str(DELTA_FRAC).replace(".", "p")
+    b2_str    = str(EPSILON_FRAC).replace(".", "p")
     output_dir = (
-        f"v0_smc_de_beta{beta_str}_adaptive_subsonic_{alpha_str}_{transfer_mode}_avg_"
-        f"b1_{b1_str}_b2_{b2_str}_n{stencil}_{n_generations}gen_results"
+        f"v0_smc_de_beta{beta_str}_adaptive_subsonic_{alpha_str}_{TRANSFER_MODE}_avg_"
+        f"b1_{b1_str}_b2_{b2_str}_n{STENCIL}_{MAX_GENERATIONS}gen_results"
     )
     os.makedirs(output_dir, exist_ok=True)
 
@@ -852,27 +739,27 @@ def save_results(best_ctrl_solution, best_cp_solution, ctrl_original, cp_origina
             ("MACH",                 0.55),
             ("DATA_SOURCE",          AERO_DATA_PATH),
             ("ALPHA_CASE",           alpha_case),
-            ("TRANSFER_MODE",        transfer_mode),
-            ("BETA",                 beta),
-            ("CP_UPDATE_RULE",       f"cp_new = {beta}*cp_old + {1.0 - beta:.4f}*cp_latest (every gen, every candidate)"),
-            ("PHASE2_WEIGHTS",       f"J = {w_cd} * CD_error + {w_cl} * CL_error"),
+            ("TRANSFER_MODE",        TRANSFER_MODE),
+            ("BETA",                 BETA),
+            ("CP_UPDATE_RULE",       f"cp_new = {BETA}*cp_old + {1.0 - BETA:.4f}*cp_latest (every gen, every candidate)"),
+            ("PHASE2_WEIGHTS",       f"J = {W_CD} * CD_error + {W_CL} * CL_error"),
             ("PCT_BEST",             PCT_BEST),
             ("SMC_MAX_ITER",         SMC_MAX_ITER),
-            ("SMC_BLOCK_SIZE",       block_size),
-            ("STENCIL",              stencil),
+            ("SMC_BLOCK_SIZE",       SMC_BLOCK_SIZE),
+            ("STENCIL",              STENCIL),
             ("N_CANDIDATES",         N_CANDIDATES),
             ("N_CL_RETRIES",         N_CL_RETRIES),
-            ("b1 (DELTA_FRAC)",      b1),
-            ("b2 (EPSILON_FRAC)",    b2),
+            ("b1 (DELTA_FRAC)",      DELTA_FRAC),
+            ("b2 (EPSILON_FRAC)",    EPSILON_FRAC),
             ("PHASE1_MIN_GENS",      PHASE1_MIN_GENS),
             ("CHECK1_STREAK_REQ",    CONSEC_REQ),
-            ("CHECK2_PCT",           relaxed_pct),
-            ("CHECK2_STREAK_REQ",    relaxed_gens),
+            ("CHECK2_PCT",           effective_rel_pct),
+            ("CHECK2_STREAK_REQ",    RELAXED_CONSEC_REQ),
             ("SWITCH_GENERATION",    switch_gen),
             ("SWITCH_REASON",        switch_reason),
             ("CD_1PCT_THRESHOLD",    cd_threshold),
             ("CD_RELAXED_THRESHOLD", cd_relaxed_threshold),
-            ("TOTAL_GENS_RUN",       n_generations),
+            ("TOTAL_GENS_RUN",       MAX_GENERATIONS),
             ("CL_target",            cl_target),
             ("CD_target",            cd_target),
         ]
@@ -881,105 +768,14 @@ def save_results(best_ctrl_solution, best_cp_solution, ctrl_original, cp_origina
 
     print(f"Convergence Excel saved: {excel_path}")
 
-    df    = pd.DataFrame(gen_records)
-    df_b  = df.dropna(subset=["Best_CD_Error"])
-    df_av = df.dropna(subset=["Avg_CD_Error"])
-    df_cd = df.dropna(subset=["CD_integrated"])
-
-    fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(11, 11), sharex=True)
-
-    ax1.plot(df["Generation"], df["Best_Cost"], color="navy", lw=1.6, label="Best Active Cost J")
-    ax1.plot(df["Generation"], df["Avg_Cost"], color="cornflowerblue", lw=1.0, alpha=0.75, label="Avg Active Cost J")
-    if switch_gen is not None:
-        ax1.axvline(switch_gen, color="crimson", ls="--", lw=1.3,
-                    label=f"Cost Switch at Gen {switch_gen} [{switch_reason}]")
-    ax1.set_ylabel("Active Cost J")
-    ax1.set_title(
-        f"Subsonic SMC-DE Adaptive Cost ({transfer_mode.capitalize()}-Avg | M=0.55, alpha={alpha_case}, beta={beta}, b1={b1}, b2={b2})"
-    )
-    ax1.legend(loc="upper right", fontsize=8)
-    ax1.grid(True, alpha=0.3)
-
-    ax2.plot(df_b["Generation"],  df_b["Best_CD_Error"],
-             color="steelblue",  lw=1.5, label="Best CD_error")
-    ax2.plot(df_av["Generation"], df_av["Avg_CD_Error"],
-             color="darkorange", lw=1.0, alpha=0.7, label="Avg CD_error")
-    ax2.plot(df["Generation"], df["Best_CL_Error"],
-             color="purple", lw=1.4, label="Best CL_error = |CL - CL_target|")
-    if cd_threshold is not None:
-        ax2.axhline(cd_threshold, color="grey", ls=":", lw=1.1,
-                    label=f"Check 1: 1% init error ({cd_threshold:.6f})")
-    if cd_relaxed_threshold is not None:
-        ax2.axhline(cd_relaxed_threshold, color="teal", ls="-.", lw=1.0,
-                    label=f"Check 2: {relaxed_pct*100:.0f}% init error ({cd_relaxed_threshold:.6f})")
-    if switch_gen is not None:
-        ax2.axvline(switch_gen, color="crimson", ls="--", lw=1.2)
-    ax2.set_ylabel("Error Magnitude")
-    ax2.legend(loc="upper right", fontsize=8)
-    ax2.grid(True, alpha=0.3)
-
-    ax3.plot(df_cd["Generation"], df_cd["CD_integrated"],
-             color="seagreen", lw=1.5, label="CD_integrated (from blended Cp)")
-    ax3.axhline(y=cd_target, color="red", linestyle="--",
-                lw=1.2, label=f"CD_target = {cd_target:.7f}")
-    ax3_r = ax3.twinx()
-    ax3_r.plot(df["Generation"], df["CL_integrated"],
-               color="purple", lw=1.4, label="CL_integrated")
-    ax3_r.axhline(y=cl_target, color="purple", linestyle=":",
-                  lw=1.1, label=f"CL_target = {cl_target:.6f}")
-    if switch_gen is not None:
-        ax3.axvline(switch_gen, color="crimson", ls="--", lw=1.2)
-    ax3.set_xlabel("Generation")
-    ax3.set_ylabel("CD_integrated", color="seagreen")
-    ax3_r.set_ylabel("CL_integrated", color="purple")
-    lines1, labels1 = ax3.get_legend_handles_labels()
-    lines2, labels2 = ax3_r.get_legend_handles_labels()
-    ax3.legend(lines1 + lines2, labels1 + labels2, loc="upper right", fontsize=8)
-    ax3.grid(True, alpha=0.3)
-
-    plt.tight_layout()
-    plot_path = os.path.join(
-        output_dir, f"smc_de_beta_adaptive_convergence_subsonic_alpha_{alpha_str}.png")
-    plt.savefig(plot_path, dpi=150); plt.close()
-    print(f"Convergence plot saved: {plot_path}")
-
-    point_idx = np.arange(1, 902)
-    fig, ax = plt.subplots(figsize=(12, 5))
-    ax.plot(point_idx, cp_original, color="steelblue", lw=1.2, label="Cp_Original")
-    ax.plot(point_idx, best_ctrl_solution, color="lightcoral", lw=0.8, alpha=0.75,
-            label="Control Points (SMC-DE modulated)")
-    ax.plot(point_idx, best_cp_solution, color="darkgreen", lw=1.4,
-            label=f"Cp_DE_Blended (beta={beta} * cp_old + {1.0 - beta:.2f} * cp_latest)")
-    ax.axvline(x=LE_INDEX, color="grey", lw=0.8, linestyle=":", label="LE boundary (pt 451)")
-    ax.set_xlabel("Point Index (1-901)")
-    ax.set_ylabel("Cp / Control Point Value")
-    ax.set_title(
-        f"Subsonic SMC-DE Adaptive Cp Distribution | alpha={alpha_case} | beta={beta} | {transfer_mode.capitalize()}-Avg | b1={b1}, b2={b2}"
-    )
-    ax.legend(fontsize=8)
-    ax.invert_yaxis()
-    ax.grid(True, lw=0.4)
-    plt.tight_layout()
-    cp_plot_path = os.path.join(
-        output_dir, f"smc_de_beta_adaptive_cp_distribution_subsonic_alpha_{alpha_str}.png")
-    plt.savefig(cp_plot_path, dpi=150); plt.close()
-    print(f"Cp distribution plot saved: {cp_plot_path}")
-
 
 if __name__ == "__main__":
-    (alpha_case, transfer_mode, beta, b1, b2,
-     stencil, block_size, relaxed_pct, relaxed_gens,
-     w_cd, w_cl, total_generations) = parse_args()
+    alpha_case = parse_args()
     (best_ctrl_solution, best_cp_solution, ctrl_original, cp_original,
      cl_target, cd_target, gen_records, summary_result,
-     alpha_case, transfer_mode, beta, b1, b2, stencil, block_size,
-     relaxed_pct, relaxed_gens, w_cd, w_cl, n_generations, switch_gen, switch_reason,
-     cd_threshold, cd_relaxed_threshold) = run_subsonic_smc_de_adaptive(
-        alpha_case, transfer_mode, beta, b1, b2, stencil, block_size,
-        relaxed_pct, relaxed_gens, w_cd, w_cl, total_generations
-    )
+     alpha_case, effective_rel_pct, switch_gen, switch_reason,
+     cd_threshold, cd_relaxed_threshold) = run_subsonic_smc_de_adaptive(alpha_case)
     save_results(best_ctrl_solution, best_cp_solution, ctrl_original, cp_original,
                  cl_target, cd_target, gen_records, summary_result,
-                 alpha_case, transfer_mode, beta, b1, b2, stencil, block_size,
-                 relaxed_pct, relaxed_gens, w_cd, w_cl, n_generations, switch_gen, switch_reason,
+                 alpha_case, effective_rel_pct, switch_gen, switch_reason,
                  cd_threshold, cd_relaxed_threshold)
