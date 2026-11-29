@@ -1,6 +1,6 @@
 # Airfoil Pressure Distribution ($C_p$) Optimization via Adaptive SMC-DE
 
-Selective Maximum Crossover Differential Evolution (SMC-DE) with co-located control-point moving-average ($n = 7$) modulation, per-candidate exponential $C_p$ momentum blending ($\beta = 0.90$), two-basin Phase-2 adaptive cost-function switching, **Subsonic ($M = 0.55$)** and **Transonic ($M = 0.76$)** flight regimes.
+Selective Maximum Crossover Differential Evolution (SMC-DE) with co-located control-point moving-average ($n = 7$) modulation, per-candidate exponential $C_p$ momentum blending ($\beta = 0.90$), two-basin Phase-2 re-seeding, and adaptive cost-function switching for NACA 0012 inverse pressure distribution optimization across **Subsonic ($M = 0.55$)** and **Transonic ($M = 0.76$)** flight regimes.
 
 ## Repository Structure
 
@@ -21,10 +21,21 @@ Selective Maximum Crossover Differential Evolution (SMC-DE) with co-located cont
     └── std_naca0012_rans_pts.txt
 ```
 
+## Experimental Targets & Reference Data
+
+Each regime directory includes the baseline NS RANS SST $k\text{-}\omega$ starting $C_p$ distributions (`aero_data.xlsx` for $M = 0.55$ and `cp_comp_M0.76.xlsx` for $M = 0.76$), the 901-point surface geometry (`std_naca0012_rans_pts.txt`), and precomputed surface normals (`airfoil_normals-RANS.csv`). Wind-tunnel experimental targets and skin-friction drag corrections ($C_{D,\text{target}} = C_{D,\text{exp}} - C_{D,\text{sf}}$) are built directly into the scripts:
+
+| Regime | Mach | $\alpha$ | $C_{L,\text{target}}$ | $C_{D,\text{exp}}$ | Skin Friction ($C_{D,\text{sf}}$) | Pressure Drag Target ($C_{D,\text{target}}$) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Subsonic** | `0.55` | `1.86°` | `0.204600` | `0.0086872` | `0.00616770` | `0.00251950` |
+| **Subsonic** | `0.55` | `5.86°` | `0.617400` | `0.0111600` | `0.00616770` | `0.00499230` |
+| **Transonic** | `0.76` | `1.86°` | `0.240000` | `0.0188000` | `0.00494565` | `0.01385435` |
+| **Transonic** | `0.76` | `4.86°` | `0.496000` | `0.0640000` | `0.00385954` | `0.06014046` |
+
 ## Installation & Requirements
 
 ```bash
-pip install numpy pandas matplotlib openpyxl
+pip install numpy pandas openpyxl
 ```
 
 ## Commands to Run
@@ -35,14 +46,14 @@ Navigate into the `subsonic/` folder:
 cd subsonic
 ```
 
-* **Subsonic $\alpha = 1.86^\circ$ (Strict 1% check only, 1,000 generations):**
+- **Subsonic $\alpha = 1.86^\circ$ (Strict 1% check only, 1,000 generations):**
   ```bash
-  python smc_de_ctrl_subsonic_adaptive_expavg_cl.py --alpha 1.86 --transfer single --beta 0.9 --b1 0.15 --b2 0.05 --max-generations 1000
+  python smc_de_ctrl_subsonic_adaptive_expavg_cl.py --alpha 1.86
   ```
 
-* **Subsonic $\alpha = 5.86^\circ$ (Parallel 1% strict OR 20% relaxed check, 1,000 generations):**
+- **Subsonic $\alpha = 5.86^\circ$ (Parallel 1% strict OR 20% relaxed check, 1,000 generations):**
   ```bash
-  python smc_de_ctrl_subsonic_adaptive_expavg_cl.py --alpha 5.86 --transfer single --beta 0.9 --b1 0.15 --b2 0.05 --max-generations 1000 --relaxed-pct 0.20
+  python smc_de_ctrl_subsonic_adaptive_expavg_cl.py --alpha 5.86
   ```
 
 ---
@@ -53,33 +64,37 @@ Navigate into the `transonic/` folder:
 cd transonic
 ```
 
-* **Transonic $\alpha = 1.86^\circ$ (Parallel 1% strict OR 20% relaxed check, 1,000 generations):**
+- **Transonic $\alpha = 1.86^\circ$ (Parallel 1% strict OR 20% relaxed check, 1,000 generations):**
   ```bash
-  python smc_de_ctrl_transonic_adaptive_expavg_cl.py --alpha 1.86 --transfer single --beta 0.9 --b1 0.15 --b2 0.15 --max-generations 1000 --relaxed-pct 0.20
+  python smc_de_ctrl_transonic_adaptive_expavg_cl.py --alpha 1.86
   ```
 
-* **Transonic $\alpha = 4.86^\circ$ (Strict 1% check only, 1,000 generations):**
+- **Transonic $\alpha = 4.86^\circ$ (Strict 1% check only, 1,000 generations):**
   ```bash
-  python smc_de_ctrl_transonic_adaptive_expavg_cl.py --alpha 4.86 --transfer single --beta 0.9 --b1 0.15 --b2 0.15 --max-generations 1000
+  python smc_de_ctrl_transonic_adaptive_expavg_cl.py --alpha 4.86
   ```
 
-## Command-Line Arguments
+## Command-Line Argument & Configured Hyperparameters
 
-| Flag | Description | Default |
-| :--- | :--- | :--- |
-| `--alpha` | Angle of attack in degrees (`1.86` or `5.86` for subsonic; `1.86` or `4.86` for transonic) | `1.86` (sub) / `4.86` (trans) |
-| `--transfer` | Control-point transfer mode (`single` or `dual`) | `single` |
-| `--beta` | Exponential $C_p$ momentum blending factor ($0 \le \beta < 1$) | `0.90` |
-| `--b1` | Control-point and $C_p$ perturbation bound fraction | `0.15` |
-| `--b2` | Lift coefficient ($C_L$) feasibility tolerance fraction | `0.05` (sub) / `0.15` (trans) |
-| `--relaxed-pct` | Relaxed threshold fraction of initial best $C_{D,\text{error}}$ (`0.0` disables Check 2) | Auto per $\alpha$ |
-| `--w-cd` / `--w-cl` | Phase 2 objective weights on $C_{D,\text{error}}$ and $C_{L,\text{error}}$ | `0.90` / `0.10` |
-| `--max-generations` | Total number of generations to execute | `1000` |
+Only `--alpha` is required on the command line (`1.86` or `5.86` for subsonic; `1.86` or `4.86` for transonic). All algorithm hyperparameters are preconfigured in each script:
+
+| Parameter | Subsonic (`M = 0.55`) | Transonic (`M = 0.76`) | Description |
+| :--- | :---: | :---: | :--- |
+| `N_CANDIDATES` | `60` | `60` | Population size (Top `10%` receive Maximum Crossover) |
+| `STENCIL` | `7` | `7` | Neighborhood moving-average stencil width ($n = 7$) |
+| `TRANSFER_MODE` | `single` | `single` | Control-point to $C_p$ transfer mode |
+| `BETA` | `0.90` | `0.90` | Exponential $C_p$ blending factor ($C_{p,\text{new}} = \beta C_{p,\text{old}} + (1-\beta) C_{p,\text{latest}}$) |
+| `DELTA_FRAC` ($b_1$) | `0.05` | `0.15` | Control-point and $C_p$ perturbation bound fraction |
+| `EPSILON_FRAC` ($b_2$) | `0.05` | `0.15` | Lift coefficient ($C_L$) feasibility tolerance fraction |
+| `PHASE1_MIN_GENS` | `50` | `50` | Minimum Phase-1 generations before evaluating switch checks |
+| `CONSEC_REQ` (Check 1) | `5` gens (`< 1%` init) | `5` gens (`< 1%` init) | Strict $1\%$ threshold streak (active for all cases) |
+| `RELAXED_PCT` / `REQ` (Check 2) | `20%` / `20` gens (`5.86°` only) | `20%` / `10` gens (`1.86°` only) | Relaxed threshold streak (disabled for subsonic `1.86°` & transonic `4.86°`) |
+| `W_CD` / `W_CL` | `0.90` / `0.10` | `0.90` / `0.10` | Phase-2 objective weights ($J = w_{CD} C_{D,\text{error}} + w_{CL} C_{L,\text{error}}$) |
+| `MAX_GENERATIONS` | `1000` | `1000` | Total fixed generations per run |
 
 ## Generated Outputs
 Each run creates a dedicated `*_results/` directory containing:
-* `*_cp_*.csv` — Original $C_p$, modulated control points, final blended $C_p$, and $\Delta C_p$ across all 901 surface points.
-* `*_convergence_*.xlsx` — Full generation-by-generation convergence history (`Generation_Convergence`), final metrics (`Final_Result`), and run hyperparameters (`Run_Config`).
-* `*_convergence_*.png` & `*_cp_distribution_*.png` — Three-panel convergence plots and inverted-$C_p$ surface distribution comparisons.
+- `*_cp_*.csv` — Original $C_p$, modulated control points, final blended $C_p$, and $\Delta C_p$ across all 901 surface points.
+- `*_convergence_*.xlsx` — Full generation-by-generation convergence history (`Generation_Convergence`), final metrics (`Final_Result`), and run hyperparameters (`Run_Config`).
 
 
